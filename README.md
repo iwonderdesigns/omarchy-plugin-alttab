@@ -10,7 +10,7 @@ A Windows/macOS-style Alt-Tab window switcher for the [Omarchy](https://omarchy.
 
   ![Filtering the list by typing](docs/screenshots/filter.png)
 
-- **Esc** clears the filter, or cancels when there's none.
+- **Esc** clears the filter, or cancels when there's none. Hold the switcher modifier and press **Esc** to cancel even with a filter. While the overlay is visible, a temporary Hyprland submap keeps desktop shortcuts such as **Super+Esc** from taking over.
 - Each row shows the app icon, window title, app name, and where the window lives (`Workspace 3 · DP-1`, `Minimized`, …).
 - Minimized windows are brought back onto the current workspace, as the Omarchy dock does.
 - Follows your Omarchy theme (it uses the menu colors and font).
@@ -32,16 +32,21 @@ A Windows/macOS-style Alt-Tab window switcher for the [Omarchy](https://omarchy.
    omarchy plugin add https://github.com/iwonderdesigns/omarchy-plugin-alttab.git --enable
    ```
 
-2. Add the key bindings. The plugin only provides the switcher. Nothing opens it until Hyprland's Alt+Tab is bound to it. Append the contents of [`bindings.lua`](bindings.lua) to `~/.config/hypr/bindings.lua`:
-
-   ```bash
-   cat ~/.config/omarchy/plugins/iwonderdesigns.alttab/bindings.lua >> ~/.config/hypr/bindings.lua
-   hyprctl reload && hyprctl configerrors
-   ```
-
-   This replaces Omarchy's default **Alt+Tab** / **Shift+Alt+Tab** (cycle windows on the current workspace) with the switcher. It also adds a release binding on the Alt keys. That binding is transparent and non-consuming, so apps still receive Alt as usual.
+2. Press **Alt+Tab**. The plugin registers its shortcut at runtime. If upgrading from the old manual setup, remove the copied Alt-Tab block from `~/.config/hypr/bindings.lua` once and run `hyprctl reload`.
 
 ## Configuration
+
+Open the switcher and press **F2** while holding the modifier. Or hover over the **gear** until the release hint appears, release the modifier, then click. This avoids Hyprland's Super+click window drag.
+
+Under **Layout**, choose **List** for compact rows or **Thumbnails** for live previews. Click **Save** or press Enter to apply your settings the next time the switcher opens. **Cancel** or Esc discards changes.
+
+To change the shortcut, choose Alt, Super or Ctrl, click the key and press a letter, number, Tab, Space, backtick or F1–F12. Shift cycles backwards. Both combinations override existing bindings until you change the shortcut, at which point the plugin reloads Hyprland's config to restore them.
+
+To open the settings directly:
+
+```bash
+omarchy-shell shell summon iwonderdesigns.alttab '{"settings":true}'
+```
 
 Settings live in `~/.config/omarchy/alttab.json`. The file is optional, and changes apply as soon as you save it, with no restart. Leave out any setting to keep its default. A value that's malformed or out of range also falls back to the default, so a typo never breaks Alt-Tab.
 
@@ -61,6 +66,7 @@ Settings live in `~/.config/omarchy/alttab.json`. The file is optional, and chan
 
 | Setting | Default | What it does |
 |---|---|---|
+| `shortcut` | `"Alt+Tab"` | Modifier and key, e.g. `"Super+Tab"`, `"Ctrl+F9"` or `"Alt+grave"` |
 | `layout` | `"list"` | `"list"` for rows with app icons, `"thumbnails"` for a grid of window previews |
 | `scope` | `"all"` | Which windows to list: `"all"`, `"monitor"` (windows on the focused monitor) or `"workspace"` (windows on the active workspace) |
 | `includeMinimized` | `true` | List minimized windows. They're listed whatever the `scope` |
@@ -81,12 +87,12 @@ omarchy plugin update iwonderdesigns.alttab
 
 ## Uninstall
 
-1. Delete the Alt-Tab section from `~/.config/hypr/bindings.lua` and run `hyprctl reload`. This restores Omarchy's default Alt+Tab.
-2. Remove the plugin:
+Remove the plugin and restore your usual shortcuts:
 
-   ```bash
-   omarchy plugin remove iwonderdesigns.alttab
-   ```
+```bash
+omarchy plugin remove iwonderdesigns.alttab
+hyprctl reload
+```
 
 ## How it works
 

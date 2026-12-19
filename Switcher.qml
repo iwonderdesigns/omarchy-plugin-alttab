@@ -8,9 +8,9 @@ import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 
-// Alt-Tab window switcher. Hyprland's ALT+TAB / ALT+SHIFT+TAB binds summon
+// Alt-Tab window switcher. The shortcut and its Shift variant summon
 // this overlay with {"step": 1|-1}; each further press steps the selection.
-// Letting go of Alt (seen here, and by a release bind in bindings.lua that
+// Letting go of the modifier (seen here, and by a release bind in bindings.lua that
 // sends {"commit": true}) focuses the selected window. Typing filters and
 // makes the list stay open until Enter, a click or Esc.
 //
@@ -25,7 +25,7 @@ Item {
 
   property bool opened: false
   property bool loading: false
-  property bool sticky: false       // typing or arrows: Alt release no longer commits
+  property bool sticky: false       // typing, arrows or settings hover: release no longer commits
   property bool pendingCommit: false
   property string session: ""       // id of the Alt hold that opened the list
   property string orphanCommit: ""  // a commit that beat its step here
@@ -38,6 +38,18 @@ Item {
   property var items: []
   property var filteredItems: []
   property var config: Model.parseConfig("")
+  readonly property string shortcut: config.shortcut
+  readonly property string modifier: shortcut.split("+")[0]
+  readonly property string trigger: shortcut.split("+")[1]
+  readonly property int modifierMask: modifier === "Super" ? Qt.MetaModifier : modifier === "Ctrl" ? Qt.ControlModifier : Qt.AltModifier
+  property bool editing: false
+  property bool recording: false
+  property string draftModifier
+  property string draftKey
+  property string draftLayout
+  property bool saveFailed: false
+  property bool saving: false
+  property bool configReadable: false
   property string layoutOverride: "" // demo only: "list" or "thumbnails"
   readonly property bool thumbnails: (root.layoutOverride || root.config.layout) === "thumbnails"
   readonly property string configPath: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/alttab.json"
@@ -71,10 +83,10 @@ Item {
   property int gridRows: Math.max(1, Math.ceil(filteredItems.length / columns))
   property int maxGridRows: Math.max(1, Math.floor((panel.height - Style.gapsOut * 2 - cardInsetsY) / cellHeight))
 
-  property int cardWidth: root.thumbnails
+  property int cardWidth: root.editing ? Math.min(Style.space(560), panel.width - Style.gapsOut * 2) : root.thumbnails
     ? Math.min(panel.width - Style.gapsOut * 2, cardInsetsX + columns * cellWidth)
     : Math.min(Style.space(680), panel.width - Style.gapsOut * 2)
-  property int cardHeight: Math.min(panel.height - Style.gapsOut * 2, cardInsetsY
+  property int cardHeight: root.editing ? settings.implicitHeight + card.contentTopInset + card.contentBottomInset : Math.min(panel.height - Style.gapsOut * 2, cardInsetsY
     + (root.thumbnails ? Math.min(gridRows, maxGridRows) * cellHeight : visibleRows * rowHeight))
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
@@ -93,6 +105,8 @@ Item {
     // opened yet is remembered and applied as soon as that session's step lands.
     var session = typeof payload.session === "string" ? payload.session.slice(0, 64) : ""
 
+    if (root.editing) return
+    if (payload.settings === true) { root.editSettings(); return }
     if (payload.demo === true) { root.openDemo(payload); return }
 
     if (payload.commit === true) {
@@ -144,6 +158,7 @@ Item {
   }
 
   function close() {
+    root.editing = false
     root.demo = false
     root.layoutOverride = ""
     root.backdrop = ""
@@ -315,13 +330,105 @@ Item {
     onExited: function(code) { if (code !== 0 && root.loading) root.dismiss() }
   }
 
+  // A keepLoaded overlay can register runtime binds without writing Hyprland
+  // config. Re-register after Hyprland rebuilds its Lua state.
+  Connections {
+    target: Hyprland
+    function onRawEvent(event) {
+      if (event && event.name === "configreloaded") registerShortcut.restart()
+    }
+  }
+
+  Timer {
+    id: registerShortcut
+    interval: 50
+    onTriggered: {
+      if (bindProc.running) { restart(); return }
+      if (!Model.validShortcut(root.shortcut)) return
+      bindProc.command = ["hyprctl", "eval",
+        'assert(loadfile((os.getenv("XDG_CONFIG_HOME") or os.getenv("HOME").."/.config").."/omarchy/plugins/iwonderdesigns.alttab/bindings.lua"))("'
+        + root.modifier + '","' + root.trigger + '")']
+      bindProc.running = true
+    }
+  }
+  Process {
+    id: bindProc
+    onExited: function(code) { if (code !== 0) console.warn("Alt-Tab: shortcut registration failed") }
+  }
+
+  function editSettings() {
+    root.draftLayout = root.config.layout
+    root.draftModifier = root.modifier
+    root.draftKey = root.trigger
+    root.recording = false
+    root.saveFailed = false
+    root.sticky = true
+    root.editing = true
+    root.opened = true
+    Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+  }
+
+  function saveSettings() {
+    if (root.saving || root.recording) return
+    var value = root.draftModifier + "+" + root.draftKey
+    if (!Model.validShortcut(value)) return
+    try {
+      var raw = configFile.text()
+      var data = raw ? JSON.parse(raw) : {}
+      if (!root.configReadable || !data || typeof data !== "object" || Array.isArray(data)) throw Error()
+      data.shortcut = value
+      data.layout = root.draftLayout
+      var updated = JSON.stringify(data, null, 2) + "\n"
+      if (updated.length > 65536) throw Error()
+      if (updated === raw) { root.applySettings(); root.dismiss(); return }
+      root.saving = true
+      configFile.setText(updated)
+    } catch (e) {
+      root.saving = false
+      root.saveFailed = true
+    }
+  }
+
+  function keyName(key) {
+    if (key === Qt.Key_Tab || key === Qt.Key_Backtab) return "Tab"
+    if (key === Qt.Key_Space) return "Space"
+    if (key === Qt.Key_QuoteLeft || key === Qt.Key_AsciiTilde) return "grave"
+    if (key >= Qt.Key_F1 && key <= Qt.Key_F12) return "F" + (key - Qt.Key_F1 + 1)
+    if ((key >= Qt.Key_A && key <= Qt.Key_Z) || (key >= Qt.Key_0 && key <= Qt.Key_9)) return String.fromCharCode(key)
+    return ""
+  }
+
+  function modifierReleased(key) {
+    if (root.modifier === "Ctrl") return key === Qt.Key_Control
+    if (root.modifier === "Super") return key === Qt.Key_Meta || key === Qt.Key_Super_L || key === Qt.Key_Super_R
+    return key === Qt.Key_Alt || key === Qt.Key_AltGr
+  }
+
+  function applySettings() {
+    root.configReadable = true
+    root.config = Model.parseConfig(configFile.text())
+    registerShortcut.restart()
+  }
+
   FileView {
     id: configFile
     path: root.configPath
     watchChanges: true
     printErrors: false
-    onLoaded: root.config = Model.parseConfig(configFile.text())
-    onLoadFailed: root.config = Model.parseConfig("")
+    onLoaded: root.applySettings()
+    onLoadFailed: function(error) {
+      root.configReadable = error === FileViewError.FileNotFound
+      root.config = Model.parseConfig("")
+      registerShortcut.restart()
+    }
+    onSaved: {
+      root.saving = false
+      // FileView already holds the written text. Reloading identical bytes
+      // need not emit loaded, so apply them before closing the settings.
+      root.applySettings()
+      root.dismiss()
+    }
+    onSaveFailed: { root.saving = false; root.saveFailed = true }
     onFileChanged: configFile.reload()
   }
 
@@ -370,14 +477,28 @@ Item {
 
         Keys.priority: Keys.BeforeItem
         Keys.onReleased: function(event) {
-          if ((event.key === Qt.Key_Alt || event.key === Qt.Key_AltGr) && !event.isAutoRepeat && !root.sticky) {
+          if (root.modifierReleased(event.key) && !event.isAutoRepeat && !root.sticky) {
             root.commit()
             event.accepted = true
           }
         }
         Keys.onPressed: function(event) {
-          if (event.key === Qt.Key_Escape) {
-            if (root.filterText) root.setFilter("")
+          if (root.editing) {
+            if (event.key === Qt.Key_Escape) root.dismiss()
+            else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.saveSettings()
+            else if (root.keyName(event.key)) {
+              root.draftKey = root.keyName(event.key)
+              if (event.modifiers & Qt.MetaModifier) root.draftModifier = "Super"
+              else if (event.modifiers & Qt.ControlModifier) root.draftModifier = "Ctrl"
+              else if (event.modifiers & Qt.AltModifier) root.draftModifier = "Alt"
+              root.recording = false
+            }
+          } else if ((event.modifiers & root.modifierMask) && root.keyName(event.key) === root.trigger) {
+            root.step(event.modifiers & Qt.ShiftModifier ? -1 : 1)
+          } else if (event.key === Qt.Key_F2) {
+            root.editSettings()
+          } else if (event.key === Qt.Key_Escape) {
+            if (root.filterText && !(event.modifiers & root.modifierMask)) root.setFilter("")
             else root.dismiss()
           } else if (event.key === Qt.Key_Backtab || (event.key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier))) {
             root.step(-1)
@@ -408,6 +529,75 @@ Item {
       }
 
       Column {
+        id: settings
+        visible: root.editing
+        anchors.centerIn: parent
+        width: parent.width - root.cardInsetsX
+        spacing: root.contentSpacing
+
+        Text {
+          textFormat: Text.PlainText
+          text: strings.t("layout")
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.heading
+          color: root.foreground
+        }
+        Row {
+          spacing: Style.spacing.md
+          Button {
+            text: strings.t("list")
+            selected: root.draftLayout === "list"
+            onClicked: root.draftLayout = "list"
+          }
+          Button {
+            text: strings.t("thumbnails")
+            selected: root.draftLayout === "thumbnails"
+            onClicked: root.draftLayout = "thumbnails"
+          }
+        }
+
+        Text {
+          textFormat: Text.PlainText
+          text: strings.t("shortcut")
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.heading
+          color: root.foreground
+        }
+        Row {
+          spacing: Style.spacing.md
+          Repeater {
+            model: ["Alt", "Super", "Ctrl"]
+            Button {
+              required property string modelData
+              text: modelData
+              selected: root.draftModifier === modelData
+              onClicked: root.draftModifier = modelData
+            }
+          }
+          Button {
+            bordered: true
+            text: root.recording ? "…" : root.draftKey
+            onClicked: root.recording = !root.recording
+          }
+        }
+        Text {
+          width: parent.width
+          wrapMode: Text.WordWrap
+          textFormat: Text.PlainText
+          text: root.saveFailed ? strings.t("failed") : root.recording ? strings.t("record") : strings.t("help") + "\n" + strings.t("replace")
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.body
+          color: root.foreground
+        }
+        Row {
+          spacing: Style.spacing.md
+          Button { text: strings.t("cancel"); onClicked: root.dismiss() }
+          Button { text: strings.t("save"); selected: true; enabled: !root.recording && !root.saving; onClicked: root.saveSettings() }
+        }
+      }
+
+      Column {
+        visible: !root.editing
         anchors.fill: parent
         anchors.topMargin: card.contentTopInset
         anchors.rightMargin: card.contentRightInset
@@ -419,14 +609,37 @@ Item {
           width: parent.width
           height: root.headerHeight
 
+          Button {
+            id: gear
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            iconText: ""
+            text: "F2"
+            tooltipText: strings.t("settings")
+            // Super+click is intercepted by Hyprland. Pin before the click
+            // so both the Qt and IPC release paths ignore the modifier.
+            // A stationary pointer under a newly mapped card must not pin
+            // a quick tap.
+            onHotChanged: {
+              if (hot && root.opened && Date.now() - root.openedAt >= 200)
+                root.sticky = true
+            }
+            Timer {
+              running: gear.hot && root.opened && !root.editing && !root.sticky
+              interval: 200
+              onTriggered: root.sticky = true
+            }
+            onClicked: root.editSettings()
+          }
+
           Text {
             textFormat: Text.PlainText
             anchors.left: parent.left
-            anchors.right: parent.right
+            anchors.right: gear.left
             anchors.verticalCenter: parent.verticalCenter
-            text: root.filterText || strings.t("hint")
+            text: gear.hot && root.sticky ? strings.t("releaseToClick").arg(root.modifier) : root.filterText || strings.t("hint")
             color: root.foreground
-            opacity: root.filterText ? 1 : 0.5
+            opacity: root.filterText || gear.hot ? 1 : 0.5
             font.family: root.fontFamily
             font.pixelSize: root.filterText ? Style.font.heading : Style.font.body
             elide: Text.ElideRight

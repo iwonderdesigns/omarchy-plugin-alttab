@@ -91,6 +91,10 @@ function clampInt(value, min, max, fallback) {
   return Math.max(min, Math.min(max, Math.round(n)))
 }
 
+function validShortcut(value) {
+  return typeof value === "string" && /^(Alt|Super|Ctrl)\+(Tab|Space|grave|[A-Z0-9]|F(?:[1-9]|1[0-2]))$/.test(value)
+}
+
 function parseConfig(raw) {
   var c = {}
   if (raw && String(raw).trim()) {
@@ -100,6 +104,7 @@ function parseConfig(raw) {
   var pick = function(key, allowed) { return allowed.indexOf(c[key]) >= 0 ? c[key] : defaults[key] }
   var bool = function(key) { return typeof c[key] === "boolean" ? c[key] : defaults[key] }
   return {
+    shortcut: validShortcut(c.shortcut) ? c.shortcut : "Alt+Tab",
     layout: pick("layout", ["list", "thumbnails"]),
     scope: pick("scope", ["all", "monitor", "workspace"]),
     includeMinimized: bool("includeMinimized"),
