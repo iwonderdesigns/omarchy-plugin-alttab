@@ -14,6 +14,11 @@ A Windows/macOS-style Alt-Tab window switcher for the [Omarchy](https://omarchy.
 - Each row shows the app icon, window title, app name, and where the window lives (`Workspace 3 · DP-1`, `Minimized`, …).
 - Minimized windows are brought back onto the current workspace, as the Omarchy dock does.
 - Follows your Omarchy theme (it uses the menu colors and font).
+- Two layouts: a compact **list**, or a grid of **live window thumbnails** like Windows Alt-Tab. Thumbnails work for windows on other workspaces and monitors too. See [Configuration](#configuration).
+
+  ![The thumbnails layout](docs/screenshots/thumbnails.png)
+
+  *The screenshot uses demo mode, so it shows sketches instead of real windows. In normal use each tile shows the window's actual contents.*
 
 ## Requirements
 
@@ -35,6 +40,38 @@ A Windows/macOS-style Alt-Tab window switcher for the [Omarchy](https://omarchy.
    ```
 
    This replaces Omarchy's default **Alt+Tab** / **Shift+Alt+Tab** (cycle windows on the current workspace) with the switcher. It also adds a release binding on the Alt keys. That binding is transparent and non-consuming, so apps still receive Alt as usual.
+
+## Configuration
+
+Settings live in `~/.config/omarchy/alttab.json`. The file is optional, and changes apply as soon as you save it, with no restart. Leave out any setting to keep its default. A value that's malformed or out of range also falls back to the default, so a typo never breaks Alt-Tab.
+
+```json
+{
+  "layout": "thumbnails",
+  "scope": "all",
+  "includeMinimized": true,
+  "includeScratchpad": true,
+  "exclude": ["spotify"],
+  "maxRows": 9,
+  "columns": 4,
+  "thumbnailWidth": 260,
+  "showPlace": true
+}
+```
+
+| Setting | Default | What it does |
+|---|---|---|
+| `layout` | `"list"` | `"list"` for rows with app icons, `"thumbnails"` for a grid of window previews |
+| `scope` | `"all"` | Which windows to list: `"all"`, `"monitor"` (windows on the focused monitor) or `"workspace"` (windows on the active workspace) |
+| `includeMinimized` | `true` | List minimized windows. They're listed whatever the `scope` |
+| `includeScratchpad` | `true` | List windows on special workspaces (scratchpads). They're listed whatever the `scope` |
+| `exclude` | `[]` | App classes to leave out, case-insensitive. Find a window's class with `hyprctl clients` |
+| `maxRows` | `9` | List layout: rows shown before the list scrolls (3–20) |
+| `columns` | `4` | Thumbnails layout: most thumbnails per row (1–8). Fewer are used if the screen is too narrow |
+| `thumbnailWidth` | `260` | Thumbnails layout: width of each thumbnail (140–480) |
+| `showPlace` | `true` | Show where each window lives (`Workspace 3 · DP-1`) |
+
+In the thumbnails layout, the arrow keys move around the grid. Tab and Shift+Tab still step through it in order.
 
 ## Update
 
@@ -81,7 +118,7 @@ omarchy-shell shell summon iwonderdesigns.alttab '{"demo":true}'
 omarchy-shell shell summon iwonderdesigns.alttab '{"demo":true,"filter":"ghostty"}'
 ```
 
-Optional fields: `filter` (text typed into the filter), `index` (which row is highlighted), `backdrop` (a `#rrggbb` colour shown behind the card instead of the dimmed desktop).
+Optional fields: `layout` (`"list"` or `"thumbnails"`, instead of the configured layout), `filter` (text typed into the filter), `index` (which row is highlighted), `backdrop` (a `#rrggbb` colour shown behind the card instead of the dimmed desktop). In the thumbnails layout, demo mode draws sketches of windows instead of real previews.
 
 ## Development
 

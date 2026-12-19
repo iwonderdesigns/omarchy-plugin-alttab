@@ -13,6 +13,9 @@ import "Model.js" as Model
 // Letting go of Alt (seen here, and by a release bind in bindings.lua that
 // sends {"commit": true}) focuses the selected window. Typing filters and
 // makes the list stay open until Enter, a click or Esc.
+//
+// Settings live in ~/.config/omarchy/alttab.json (see Model.parseConfig) and
+// apply as soon as the file is saved.
 Item {
   id: root
 
@@ -29,10 +32,15 @@ Item {
   property bool demo: false         // {"demo": true}: made-up windows, never switches
   property string backdrop: ""      // demo only: solid colour behind the card
   property int pendingStep: 0
+  property real openedAt: 0          // hover is ignored briefly after opening
   property string filterText: ""
   property int selectedIndex: 0
   property var items: []
   property var filteredItems: []
+  property var config: Model.parseConfig("")
+  property string layoutOverride: "" // demo only: "list" or "thumbnails"
+  readonly property bool thumbnails: (root.layoutOverride || root.config.layout) === "thumbnails"
+  readonly property string configPath: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/alttab.json"
 
   property color background: Commons.Color.menu.background
   property color foreground: Commons.Color.menu.text
@@ -48,10 +56,26 @@ Item {
   property int headerHeight: Math.max(Style.space(28), Style.font.body + Style.spacing.controlPaddingY * 2)
   property int rowHeight: Math.max(Style.space(50), Style.font.title + Style.font.caption + Style.space(22))
   property int iconSize: Math.round(rowHeight * 0.6)
-  property int visibleRows: Math.max(1, Math.min(9, filteredItems.length))
-  property int cardWidth: Math.min(Style.space(680), panel.width - Style.gapsOut * 2)
-  property int cardHeight: Math.min(panel.height - Style.gapsOut * 2,
-    card.contentTopInset + card.contentBottomInset + headerHeight + contentSpacing + visibleRows * rowHeight)
+  property int visibleRows: Math.max(1, Math.min(root.config.maxRows, filteredItems.length))
+
+  // Thumbnails layout: a grid of cells, each a 16:10 thumbnail over two lines of text.
+  property int thumbWidth: Style.space(root.config.thumbnailWidth)
+  property int thumbHeight: Math.round(thumbWidth * 0.625)
+  property int cellPadding: Style.spacing.md
+  property int cellWidth: thumbWidth + cellPadding * 2
+  property int cellHeight: cellPadding * 2 + thumbHeight + Style.space(6) + Style.font.title + Style.font.caption + Style.space(8)
+  property int cardInsetsX: card.contentLeftInset + card.contentRightInset
+  property int cardInsetsY: card.contentTopInset + card.contentBottomInset + headerHeight + contentSpacing
+  property int maxColumns: Math.max(1, Math.floor((panel.width - Style.gapsOut * 2 - cardInsetsX) / cellWidth))
+  property int columns: Math.max(1, Math.min(root.config.columns, maxColumns, filteredItems.length))
+  property int gridRows: Math.max(1, Math.ceil(filteredItems.length / columns))
+  property int maxGridRows: Math.max(1, Math.floor((panel.height - Style.gapsOut * 2 - cardInsetsY) / cellHeight))
+
+  property int cardWidth: root.thumbnails
+    ? Math.min(panel.width - Style.gapsOut * 2, cardInsetsX + columns * cellWidth)
+    : Math.min(Style.space(680), panel.width - Style.gapsOut * 2)
+  property int cardHeight: Math.min(panel.height - Style.gapsOut * 2, cardInsetsY
+    + (root.thumbnails ? Math.min(gridRows, maxGridRows) * cellHeight : visibleRows * rowHeight))
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -99,25 +123,29 @@ Item {
   }
 
   // Shows made-up windows, for screenshots and for trying the look. Optional:
-  // "filter" (text), "index" (selected row), "backdrop" (#rrggbb behind the card).
+  // "filter" (text), "index" (selected row), "backdrop" (#rrggbb behind the card),
+  // "layout" ("list" or "thumbnails", instead of the configured one).
   function openDemo(payload) {
     root.demo = true
+    root.layoutOverride = payload.layout === "list" || payload.layout === "thumbnails" ? payload.layout : ""
     root.loading = false
     root.pendingCommit = false
     root.backdrop = typeof payload.backdrop === "string" && /^#[0-9a-f]{6}$/i.test(payload.backdrop) ? payload.backdrop : ""
-    root.items = Model.demoItems()
+    root.items = Model.applyConfig(Model.demoItems(), Object.assign({}, root.config, { scope: "all" }), -1, -1)
     root.filterText = typeof payload.filter === "string" ? payload.filter.slice(0, 64) : ""
     root.sticky = root.filterText !== ""
     root.selectedIndex = 0
     root.rebuild()
     var index = typeof payload.index === "number" ? Math.floor(payload.index) : (root.filterText ? 0 : 1)
     root.selectedIndex = Math.max(0, Math.min(root.filteredItems.length - 1, index))
+    root.openedAt = Date.now()
     root.opened = true
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
 
   function close() {
     root.demo = false
+    root.layoutOverride = ""
     root.backdrop = ""
     root.opened = false
     root.loading = false
@@ -167,6 +195,18 @@ Item {
     return Quickshell.iconPath("application-x-executable", true)
   }
 
+  // The live Hyprland window for a row, for its thumbnail. Demo rows have none.
+  function toplevelFor(item) {
+    if (!item || root.demo) return null
+    var toplevels = Hyprland.toplevels.values
+    for (var i = 0; i < toplevels.length; i++) {
+      var address = String(toplevels[i].address || "").toLowerCase()
+      if (address.indexOf("0x") !== 0) address = "0x" + address
+      if (address === item.address.toLowerCase()) return toplevels[i].wayland || toplevels[i]
+    }
+    return null
+  }
+
   function placeFor(item) {
     if (item.minimized) return strings.t("minimized")
     if (item.special) return item.workspaceName ? item.workspaceName : strings.t("scratchpad")
@@ -178,21 +218,25 @@ Item {
 
   function loadClients(raw) {
     if (!root.loading) return
-    root.items = Model.buildItems(raw)
+    var monitor = Hyprland.focusedMonitor
+    root.items = Model.applyConfig(Model.buildItems(raw), root.config,
+      monitor ? monitor.id : -1, monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1)
     root.loading = false
     if (root.items.length === 0) { root.dismiss(); return }
     root.rebuild()
     var n = root.filteredItems.length
-    // The focused window is first, so one step forward is the previous window.
-    var start = root.pendingStep > 0 ? Math.min(1, n - 1) : n - 1
+    // The focused window comes first, so one step forward is the previous window.
+    var focusedFirst = root.filteredItems[0].history === 0
+    var start = root.pendingStep > 0 ? Math.min(focusedFirst ? 1 : 0, n - 1) : n - 1
     var extra = root.pendingStep > 0 ? root.pendingStep - 1 : root.pendingStep + 1
     root.selectedIndex = ((start + extra) % n + n) % n
     root.pendingStep = 0
     if (root.pendingCommit) { root.pendingCommit = false; root.commit(); return }
+    root.openedAt = Date.now()
     root.opened = true
     Qt.callLater(function() {
       keyCatcher.forceActiveFocus()
-      list.positionViewAtIndex(root.selectedIndex, ListView.Contain)
+      root.revealSelected()
     })
   }
 
@@ -214,7 +258,31 @@ Item {
     if (n === 0) return
     pointerGate.reset()
     root.selectedIndex = ((root.selectedIndex + delta) % n + n) % n
-    list.positionViewAtIndex(root.selectedIndex, ListView.Contain)
+    root.revealSelected()
+  }
+
+  // Up and Down in the thumbnails grid: one row, staying in the column.
+  function moveRow(delta) {
+    var n = root.filteredItems.length
+    if (n === 0) return
+    pointerGate.reset()
+    var next = root.selectedIndex + delta * root.columns
+    if (next < 0 || next >= n) return
+    root.selectedIndex = next
+    root.revealSelected()
+  }
+
+  // Whether a hover event is the user moving the mouse. The overlay maps at
+  // 1x1 and then grows to the screen, and the list sizes itself as it fills,
+  // so for a moment a still pointer appears to move.
+  function hoverMoved(area, mouse) {
+    if (Date.now() - root.openedAt < 300) { pointerGate.reset(); return false }
+    return pointerGate.moved(area, mouse)
+  }
+
+  function revealSelected() {
+    if (root.thumbnails) grid.positionViewAtIndex(root.selectedIndex, GridView.Contain)
+    else list.positionViewAtIndex(root.selectedIndex, ListView.Contain)
   }
 
   // --- Switching ----------------------------------------------------------
@@ -247,6 +315,16 @@ Item {
     onExited: function(code) { if (code !== 0 && root.loading) root.dismiss() }
   }
 
+  FileView {
+    id: configFile
+    path: root.configPath
+    watchChanges: true
+    printErrors: false
+    onLoaded: root.config = Model.parseConfig(configFile.text())
+    onLoadFailed: root.config = Model.parseConfig("")
+    onFileChanged: configFile.reload()
+  }
+
   PointerMoveGate {
     id: pointerGate
     // The whole overlay, not the card: the card re-centres as it sizes to the
@@ -260,6 +338,8 @@ Item {
     id: panel
     shown: root.opened
     WlrLayershell.namespace: "omarchy-alttab"
+    onWidthChanged: pointerGate.reset()
+    onHeightChanged: pointerGate.reset()
 
     Rectangle {
       anchors.fill: parent
@@ -305,10 +385,15 @@ Item {
             root.step(1)
           } else if (event.key === Qt.Key_Up) {
             root.sticky = true
-            root.step(-1)
+            if (root.thumbnails) root.moveRow(-1)
+            else root.step(-1)
           } else if (event.key === Qt.Key_Down) {
             root.sticky = true
-            root.step(1)
+            if (root.thumbnails) root.moveRow(1)
+            else root.step(1)
+          } else if (root.thumbnails && (Util.readingKey(event) === Qt.Key_Left || Util.readingKey(event) === Qt.Key_Right)) {
+            root.sticky = true
+            root.step(Util.readingKey(event) === Qt.Key_Left ? -1 : 1)
           } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
             root.commit()
           } else if (Util.editsFilter(event, root.filterText)) {
@@ -355,7 +440,8 @@ Item {
           ListView {
             id: list
             anchors.fill: parent
-            model: root.filteredItems
+            visible: !root.thumbnails
+            model: root.thumbnails ? [] : root.filteredItems
             clip: true
             boundsBehavior: Flickable.StopAtBounds
 
@@ -391,7 +477,7 @@ Item {
                 anchors.right: parent.right
                 anchors.rightMargin: Style.spacing.md
                 anchors.verticalCenter: parent.verticalCenter
-                text: root.placeFor(row.modelData)
+                text: root.config.showPlace ? root.placeFor(row.modelData) : ""
                 color: row.selected ? root.selectedText : root.foreground
                 opacity: 0.65
                 font.family: root.fontFamily
@@ -434,11 +520,189 @@ Item {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onPositionChanged: function(mouse) {
-                  if (!pointerGate.moved(rowMouse, mouse)) return
+                  if (!root.hoverMoved(rowMouse, mouse)) return
                   root.selectedIndex = row.index
                 }
                 onClicked: {
                   root.selectedIndex = row.index
+                  root.commit()
+                }
+              }
+            }
+          }
+
+          GridView {
+            id: grid
+            anchors.fill: parent
+            visible: root.thumbnails
+            model: root.thumbnails ? root.filteredItems : []
+            clip: true
+            cellWidth: root.cellWidth
+            cellHeight: root.cellHeight
+            boundsBehavior: Flickable.StopAtBounds
+
+            delegate: Rectangle {
+              id: cell
+              required property int index
+              required property var modelData
+              readonly property bool selected: index === root.selectedIndex
+              readonly property var toplevel: root.toplevelFor(modelData)
+
+              width: root.cellWidth
+              height: root.cellHeight
+              radius: root.cornerRadius
+              color: selected ? root.selectedBackground : "transparent"
+
+              Rectangle {
+                id: thumbBox
+                x: root.cellPadding
+                y: root.cellPadding
+                width: root.thumbWidth
+                height: root.thumbHeight
+                radius: Math.max(0, root.cornerRadius - 2)
+                color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.06)
+                clip: true
+
+                // A still of the window, taken when the switcher opens. Hyprland
+                // renders windows on other workspaces and monitors for this too.
+                Loader {
+                  id: shotLoader
+                  anchors.fill: parent
+                  active: cell.toplevel !== null
+                  sourceComponent: ScreencopyView {
+                    id: shot
+                    readonly property real aspect: sourceSize.height > 0 ? sourceSize.width / sourceSize.height : 1.6
+                    anchors.centerIn: parent
+                    width: Math.min(thumbBox.width, thumbBox.height * aspect)
+                    height: Math.min(thumbBox.height, thumbBox.width / aspect)
+                    captureSource: cell.toplevel
+                    live: false
+                    paintCursor: false
+                    constraintSize: Qt.size(thumbBox.width * 2, thumbBox.height * 2)
+                  }
+                }
+
+                readonly property bool hasShot: shotLoader.item !== null && shotLoader.item.hasContent
+                readonly property bool mock: root.demo
+
+                // Demo rows: a sketch of a window, so screenshots show the layout
+                // without anyone's real windows.
+                Rectangle {
+                  visible: thumbBox.mock
+                  anchors.fill: parent
+                  anchors.margins: Math.round(thumbBox.height * 0.08)
+                  radius: Math.max(0, root.cornerRadius - 2)
+                  color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.07)
+
+                  Rectangle {
+                    id: mockBar
+                    width: parent.width
+                    height: Math.round(parent.height * 0.13)
+                    radius: parent.radius
+                    color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.08)
+                  }
+
+                  Column {
+                    anchors.top: mockBar.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.margins: Math.round(parent.height * 0.1)
+                    spacing: Math.round(parent.height * 0.07)
+                    Repeater {
+                      model: 4
+                      Rectangle {
+                        required property int index
+                        width: parent.width * [0.8, 0.55, 0.7, 0.4][(index + cell.index) % 4]
+                        height: Math.max(2, Math.round(thumbBox.height * 0.045))
+                        radius: height / 2
+                        color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.16)
+                      }
+                    }
+                  }
+                }
+
+                // No still (demo rows, or a window that can't be captured): the app icon.
+                Image {
+                  anchors.centerIn: parent
+                  visible: !thumbBox.hasShot && !thumbBox.mock
+                  width: Math.round(thumbBox.height * 0.42)
+                  height: width
+                  sourceSize.width: width * 2
+                  sourceSize.height: height * 2
+                  source: root.iconFor(cell.modelData)
+                  asynchronous: true
+                  fillMode: Image.PreserveAspectFit
+                }
+
+                // With a still: the app icon as a badge in the corner.
+                Image {
+                  anchors.left: parent.left
+                  anchors.bottom: parent.bottom
+                  anchors.margins: Style.space(6)
+                  visible: thumbBox.hasShot || thumbBox.mock
+                  width: Math.round(Math.max(Style.space(22), thumbBox.height * 0.2))
+                  height: width
+                  sourceSize.width: width * 2
+                  sourceSize.height: height * 2
+                  source: root.iconFor(cell.modelData)
+                  asynchronous: true
+                  fillMode: Image.PreserveAspectFit
+                }
+              }
+
+              // Drawn over the thumbnail, so a still can't cover it.
+              Rectangle {
+                x: thumbBox.x
+                y: thumbBox.y
+                width: thumbBox.width
+                height: thumbBox.height
+                radius: thumbBox.radius
+                color: "transparent"
+                visible: cell.selected
+                border.width: Math.max(2, Style.space(2))
+                border.color: root.selectedText
+              }
+
+              Column {
+                anchors.top: thumbBox.bottom
+                anchors.topMargin: Style.space(6)
+                anchors.left: thumbBox.left
+                anchors.right: thumbBox.right
+                spacing: Style.space(2)
+
+                Text {
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  text: cell.modelData.title
+                  color: cell.selected ? root.selectedText : root.foreground
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.title
+                  elide: Text.ElideRight
+                }
+
+                Text {
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  text: root.config.showPlace ? root.appName(cell.modelData) + " · " + root.placeFor(cell.modelData) : root.appName(cell.modelData)
+                  color: cell.selected ? root.selectedText : root.foreground
+                  opacity: 0.6
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.caption
+                  elide: Text.ElideRight
+                }
+              }
+
+              MouseArea {
+                id: cellMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onPositionChanged: function(mouse) {
+                  if (!root.hoverMoved(cellMouse, mouse)) return
+                  root.selectedIndex = cell.index
+                }
+                onClicked: {
+                  root.selectedIndex = cell.index
                   root.commit()
                 }
               }

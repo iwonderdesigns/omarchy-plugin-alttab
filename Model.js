@@ -70,3 +70,61 @@ function demoItems() {
     }
   })
 }
+
+// ~/.config/omarchy/alttab.json -> settings. Anything missing, malformed or
+// out of range falls back to the default, so a broken file never breaks Alt-Tab.
+var defaults = {
+  layout: "list",            // "list" or "thumbnails"
+  scope: "all",              // "all", "monitor" (focused monitor) or "workspace" (active workspace)
+  includeMinimized: true,
+  includeScratchpad: true,
+  exclude: [],               // app classes to leave out, case-insensitive
+  maxRows: 9,                // list layout: rows before it scrolls
+  columns: 4,                // thumbnails layout: most thumbnails per row
+  thumbnailWidth: 260,       // thumbnails layout: width of each thumbnail
+  showPlace: true            // show "Workspace 3 · DP-1"
+}
+
+function clampInt(value, min, max, fallback) {
+  var n = Number(value)
+  if (!isFinite(n)) return fallback
+  return Math.max(min, Math.min(max, Math.round(n)))
+}
+
+function parseConfig(raw) {
+  var c = {}
+  if (raw && String(raw).trim()) {
+    try { c = JSON.parse(String(raw).slice(0, 65536)) } catch (e) { c = {} }
+  }
+  if (!c || typeof c !== "object" || Array.isArray(c)) c = {}
+  var pick = function(key, allowed) { return allowed.indexOf(c[key]) >= 0 ? c[key] : defaults[key] }
+  var bool = function(key) { return typeof c[key] === "boolean" ? c[key] : defaults[key] }
+  return {
+    layout: pick("layout", ["list", "thumbnails"]),
+    scope: pick("scope", ["all", "monitor", "workspace"]),
+    includeMinimized: bool("includeMinimized"),
+    includeScratchpad: bool("includeScratchpad"),
+    exclude: Array.isArray(c.exclude)
+      ? c.exclude.filter(function(x) { return typeof x === "string" && x.length > 0 }).slice(0, 100)
+          .map(function(x) { return x.slice(0, 128).toLowerCase() })
+      : [],
+    maxRows: clampInt(c.maxRows, 3, 20, defaults.maxRows),
+    columns: clampInt(c.columns, 1, 8, defaults.columns),
+    thumbnailWidth: clampInt(c.thumbnailWidth, 140, 480, defaults.thumbnailWidth),
+    showPlace: bool("showPlace")
+  }
+}
+
+// Drops the windows the settings leave out. Minimized and scratchpad windows
+// follow their own switches rather than the scope: they belong to no workspace
+// in front of the user, and a minimized one comes back onto the current one.
+function applyConfig(items, config, monitorId, workspaceId) {
+  return items.filter(function(item) {
+    if (config.exclude.indexOf(item.appClass.toLowerCase()) >= 0) return false
+    if (item.minimized) return config.includeMinimized
+    if (item.special) return config.includeScratchpad
+    if (config.scope === "monitor") return item.monitor === monitorId
+    if (config.scope === "workspace") return item.workspaceId === workspaceId
+    return true
+  })
+}

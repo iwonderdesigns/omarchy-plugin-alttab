@@ -56,9 +56,10 @@ shoot() {
   sleep 0.4
 }
 
-shoot switcher "{\"demo\":true,\"index\":1,\"backdrop\":\"$key\"}"
-shoot filter   "{\"demo\":true,\"filter\":\"ghostty\",\"backdrop\":\"$key\"}"
+shoot switcher   "{\"demo\":true,\"layout\":\"list\",\"index\":1,\"backdrop\":\"$key\"}"
+shoot filter     "{\"demo\":true,\"layout\":\"list\",\"filter\":\"ghostty\",\"backdrop\":\"$key\"}"
+shoot thumbnails "{\"demo\":true,\"layout\":\"thumbnails\",\"index\":1,\"backdrop\":\"$key\"}"
 
 # Copy in last: this changes the plugin folder and so reloads the plugin.
-cp "$work/switcher.png" "$work/filter.png" "$out/"
-echo "wrote $out/switcher.png $out/filter.png"
+cp "$work/switcher.png" "$work/filter.png" "$work/thumbnails.png" "$out/"
+echo "wrote $out/switcher.png $out/filter.png $out/thumbnails.png"
