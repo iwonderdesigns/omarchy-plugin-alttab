@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.3.0 — 2026-12-19
+
+- Add shortcut and layout settings and isolate switcher keybindings
+
 ## v1.2.0 — 2026-12-19
 
 - Add config file and live window thumbnails layout
