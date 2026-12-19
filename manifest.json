@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "iwonderdesigns.alttab",
+  "name": "Alt-Tab",
+  "version": "1.0.0",
+  "author": "iwonderdesigns",
+  "description": "Alt-Tab window switcher across every workspace and monitor",
+  "kinds": ["overlay"],
+  "keepLoaded": true,
+  "entryPoints": { "overlay": "Switcher.qml" }
+}

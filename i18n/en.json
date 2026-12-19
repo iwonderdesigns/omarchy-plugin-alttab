@@ -1,0 +1,9 @@
+{
+  "hint": "Type to filter · Enter to switch · Esc to cancel",
+  "noMatches": "No windows match “%1”",
+  "noWindows": "No windows open",
+  "workspace": "Workspace %1",
+  "workspaceOn": "Workspace %1 · %2",
+  "minimized": "Minimized",
+  "scratchpad": "Scratchpad"
+}
