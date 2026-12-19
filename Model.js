@@ -46,3 +46,27 @@ function filterItems(items, filter, appName) {
     return true
   })
 }
+
+// Made-up windows for {"demo": true}: screenshots and trying the look without
+// showing anyone's real window titles. Nothing in demo mode touches real windows.
+function demoItems() {
+  var rows = [
+    ["dev.zed.Zed", "Switcher.qml — omarchy-plugin-alttab", "1", "DP-1"],
+    ["google-chrome", "Omarchy — Google Chrome", "2", "DP-1"],
+    ["com.mitchellh.ghostty", "~/Projects", "1", "DP-1"],
+    ["obsidian", "Weekly plan — Obsidian", "3", "eDP-1"],
+    ["spotify", "Spotify Premium", "4", "eDP-1"],
+    ["org.mozilla.Thunderbird", "Inbox — Mozilla Thunderbird", "3", "eDP-1"],
+    ["discord", "#general — Discord", "5", "HDMI-A-1"],
+    ["folio", "Downloads", "minimized", ""],
+    ["com.mitchellh.ghostty", "btop", "2", "DP-1"]
+  ]
+  return rows.map(function(r, i) {
+    var minimized = r[2] === "minimized"
+    return {
+      address: "0xdemo" + i, appClass: r[0], title: r[1],
+      workspaceId: minimized ? -99 : Number(r[2]), workspaceName: minimized ? "minimized" : r[2],
+      special: minimized, minimized: minimized, monitor: -1, monitorLabel: r[3], history: i
+    }
+  })
+}

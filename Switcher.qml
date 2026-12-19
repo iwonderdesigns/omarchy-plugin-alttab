@@ -26,6 +26,8 @@ Item {
   property bool pendingCommit: false
   property string session: ""       // id of the Alt hold that opened the list
   property string orphanCommit: ""  // a commit that beat its step here
+  property bool demo: false         // {"demo": true}: made-up windows, never switches
+  property string backdrop: ""      // demo only: solid colour behind the card
   property int pendingStep: 0
   property string filterText: ""
   property int selectedIndex: 0
@@ -36,7 +38,7 @@ Item {
   property color foreground: Commons.Color.menu.text
   property color border: Commons.Color.menu.border
   property var borderSpec: Border.surfaceSpec("menu", "border", border, Math.max(1, Style.space(2)))
-  property color scrim: Commons.Color.menu.scrim
+  property color scrim: root.backdrop !== "" ? root.backdrop : Commons.Color.menu.scrim
   property color selectedBackground: Commons.Color.menu.selectedBackground
   property color selectedText: Commons.Color.menu.selectedText
   readonly property int cornerRadius: Style.cornerRadius
@@ -67,6 +69,8 @@ Item {
     // opened yet is remembered and applied as soon as that session's step lands.
     var session = typeof payload.session === "string" ? payload.session.slice(0, 64) : ""
 
+    if (payload.demo === true) { root.openDemo(payload); return }
+
     if (payload.commit === true) {
       var current = !session || session === root.session
       if ((root.opened || root.loading) && current) {
@@ -94,7 +98,27 @@ Item {
     clientsProc.running = true
   }
 
+  // Shows made-up windows, for screenshots and for trying the look. Optional:
+  // "filter" (text), "index" (selected row), "backdrop" (#rrggbb behind the card).
+  function openDemo(payload) {
+    root.demo = true
+    root.loading = false
+    root.pendingCommit = false
+    root.backdrop = typeof payload.backdrop === "string" && /^#[0-9a-f]{6}$/i.test(payload.backdrop) ? payload.backdrop : ""
+    root.items = Model.demoItems()
+    root.filterText = typeof payload.filter === "string" ? payload.filter.slice(0, 64) : ""
+    root.sticky = root.filterText !== ""
+    root.selectedIndex = 0
+    root.rebuild()
+    var index = typeof payload.index === "number" ? Math.floor(payload.index) : (root.filterText ? 0 : 1)
+    root.selectedIndex = Math.max(0, Math.min(root.filteredItems.length - 1, index))
+    root.opened = true
+    Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+  }
+
   function close() {
+    root.demo = false
+    root.backdrop = ""
     root.opened = false
     root.loading = false
     root.pendingCommit = false
@@ -147,10 +171,8 @@ Item {
     if (item.minimized) return strings.t("minimized")
     if (item.special) return item.workspaceName ? item.workspaceName : strings.t("scratchpad")
     var ws = item.workspaceName || Commons.I18n.formatNumber(item.workspaceId)
-    if (Hyprland.monitors.values.length > 1) {
-      var mon = root.monitorName(item.monitor)
-      if (mon) return strings.t("workspaceOn").arg(ws).arg(mon)
-    }
+    var mon = item.monitorLabel || (Hyprland.monitors.values.length > 1 ? root.monitorName(item.monitor) : "")
+    if (mon) return strings.t("workspaceOn").arg(ws).arg(mon)
     return strings.t("workspace").arg(ws)
   }
 
@@ -199,8 +221,9 @@ Item {
 
   function commit() {
     var item = root.filteredItems[root.selectedIndex]
+    var demo = root.demo
     root.dismiss()
-    if (item) root.focusWindow(item)
+    if (item && !demo) root.focusWindow(item)
   }
 
   function focusWindow(item) {
