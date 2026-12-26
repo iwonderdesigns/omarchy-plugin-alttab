@@ -56,7 +56,20 @@ local function leave_switcher()
   if hl.get_current_submap() == overlay then hl.dispatch(hl.dsp.submap("reset")) end
 end
 hl.on("layer.opened", function(layer)
-  if layer.namespace == overlay then enter_switcher() end
+  if layer.namespace ~= overlay then return end
+  enter_switcher()
+
+  -- A quick release can fall between the submap change and Qt taking
+  -- keyboard focus. Check once after mapping, only for this same hold.
+  if not alttab_active or not hl.is_key_down then return end
+  local session = alttab_session
+  local left, right = table.unpack(releases[modifier])
+  hl.timer(function()
+    if alttab_active and alttab_session == session
+      and not hl.is_key_down(left) and not hl.is_key_down(right) then
+      alttab_commit()
+    end
+  end, { timeout = 80, type = "oneshot" })
 end)
 hl.on("layer.closed", function(layer)
   if layer.namespace == overlay then
