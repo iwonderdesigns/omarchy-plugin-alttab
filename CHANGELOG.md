@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.3.1 — 2026-12-26
+
+- Fix the switcher staying open after a quick modifier release
+
 ## v1.3.0 — 2026-12-19
 
 - Add shortcut and layout settings and isolate switcher keybindings
