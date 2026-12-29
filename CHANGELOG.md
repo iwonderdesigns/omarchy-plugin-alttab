@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.4.0 — 2026-12-29
+
+- Open the switcher faster by loading thumbnails after it appears
+- Show a sad llama when there are no windows to switch to
+
 ## v1.3.1 — 2026-12-26
 
 - Fix the switcher staying open after a quick modifier release
