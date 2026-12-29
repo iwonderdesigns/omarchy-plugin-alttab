@@ -35,6 +35,7 @@ Item {
   property real openedAt: 0          // hover is ignored briefly after opening
   property string filterText: ""
   property int selectedIndex: 0
+  property int shotCount: 0         // thumbnails captured so far, in list order
   property var items: []
   readonly property bool empty: !editing && items.length === 0
   readonly property int llamaScale: Math.max(1, Math.round(Style.space(4)))
@@ -169,6 +170,7 @@ Item {
     root.layoutOverride = ""
     root.backdrop = ""
     root.opened = false
+    root.shotCount = 0
     root.loading = false
     root.pendingCommit = false
   }
@@ -311,6 +313,15 @@ Item {
   function revealSelected() {
     if (root.thumbnails) grid.positionViewAtIndex(root.selectedIndex, GridView.Contain)
     else list.positionViewAtIndex(root.selectedIndex, ListView.Contain)
+  }
+
+  // Captures are slow enough to hold up the first frame, so the card appears
+  // with app icons and the stills fill in after it, one per tick.
+  Timer {
+    interval: 16
+    repeat: true
+    running: root.opened && root.thumbnails && panel.contentRevealed && root.shotCount < root.filteredItems.length
+    onTriggered: root.shotCount++
   }
 
   // --- Switching ----------------------------------------------------------
@@ -816,12 +827,12 @@ Item {
                 color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.06)
                 clip: true
 
-                // A still of the window, taken when the switcher opens. Hyprland
+                // A still of the window, taken just after the switcher opens. Hyprland
                 // renders windows on other workspaces and monitors for this too.
                 Loader {
                   id: shotLoader
                   anchors.fill: parent
-                  active: cell.toplevel !== null
+                  active: cell.index < root.shotCount && cell.toplevel !== null
                   sourceComponent: ScreencopyView {
                     id: shot
                     readonly property real aspect: sourceSize.height > 0 ? sourceSize.width / sourceSize.height : 1.6
