@@ -71,6 +71,12 @@ Item {
   property int headerHeight: Math.max(Style.space(28), Style.font.body + Style.spacing.controlPaddingY * 2)
   property int rowHeight: Math.max(Style.space(50), Style.font.title + Style.font.caption + Style.space(22))
   property int iconSize: Math.round(rowHeight * 0.6)
+  // The overlay's last real size. The panel shrinks to nothing while unmapped;
+  // laying out from this instead keeps the rows and cells built between opens.
+  property real areaWidth: 0
+  property real areaHeight: 0
+  // Stands in for a row while the view catches up with a shorter list.
+  readonly property var blankItem: ({ address: "", appClass: "", title: "", workspaceId: 0, workspaceName: "", special: false, minimized: false, monitor: -1, history: 9999 })
   property int visibleRows: Math.max(1, Math.min(root.config.maxRows, filteredItems.length))
 
   // Thumbnails layout: a grid of cells, each a 16:10 thumbnail over two lines of text.
@@ -81,17 +87,17 @@ Item {
   property int cellHeight: cellPadding * 2 + thumbHeight + Style.space(6) + Style.font.title + Style.font.caption + Style.space(8)
   property int cardInsetsX: card.contentLeftInset + card.contentRightInset
   property int cardInsetsY: card.contentTopInset + card.contentBottomInset + headerHeight + contentSpacing
-  property int maxColumns: Math.max(1, Math.floor((panel.width - Style.gapsOut * 2 - cardInsetsX) / cellWidth))
+  property int maxColumns: Math.max(1, Math.floor((root.areaWidth - Style.gapsOut * 2 - cardInsetsX) / cellWidth))
   property int columns: Math.max(1, Math.min(root.config.columns, maxColumns, filteredItems.length))
   property int gridRows: Math.max(1, Math.ceil(filteredItems.length / columns))
-  property int maxGridRows: Math.max(1, Math.floor((panel.height - Style.gapsOut * 2 - cardInsetsY) / cellHeight))
+  property int maxGridRows: Math.max(1, Math.floor((root.areaHeight - Style.gapsOut * 2 - cardInsetsY) / cellHeight))
 
   property int cardWidth: root.empty ? cardInsetsX + 34 * llamaScale
-    : root.editing ? Math.min(Style.space(560), panel.width - Style.gapsOut * 2) : root.thumbnails
-    ? Math.min(panel.width - Style.gapsOut * 2, cardInsetsX + columns * cellWidth)
-    : Math.min(Style.space(680), panel.width - Style.gapsOut * 2)
+    : root.editing ? Math.min(Style.space(560), root.areaWidth - Style.gapsOut * 2) : root.thumbnails
+    ? Math.min(root.areaWidth - Style.gapsOut * 2, cardInsetsX + columns * cellWidth)
+    : Math.min(Style.space(680), root.areaWidth - Style.gapsOut * 2)
   property int cardHeight: root.empty ? card.contentTopInset + card.contentBottomInset + 34 * llamaScale
-    : root.editing ? settings.implicitHeight + card.contentTopInset + card.contentBottomInset : Math.min(panel.height - Style.gapsOut * 2, cardInsetsY
+    : root.editing ? settings.implicitHeight + card.contentTopInset + card.contentBottomInset : Math.min(root.areaHeight - Style.gapsOut * 2, cardInsetsY
     + (root.thumbnails ? Math.min(gridRows, maxGridRows) * cellHeight : visibleRows * rowHeight))
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
@@ -263,6 +269,8 @@ Item {
     root.pendingStep = 0
     if (root.pendingCommit) { root.pendingCommit = false; root.commit(); return }
     root.openedAt = Date.now()
+    if (root.thumbnails) grid.positionViewAtBeginning()
+    else list.positionViewAtBeginning()
     root.opened = true
     Qt.callLater(function() {
       keyCatcher.forceActiveFocus()
@@ -316,9 +324,10 @@ Item {
   }
 
   // Captures are slow enough to hold up the first frame, so the card appears
-  // with app icons and the stills fill in after it, one per tick.
+  // with app icons and the stills fill in after it, one per tick. The first
+  // waits a little longer, for the card's own first frame to reach the screen.
   Timer {
-    interval: 16
+    interval: root.shotCount === 0 ? 100 : 16
     repeat: true
     running: root.opened && root.thumbnails && panel.contentRevealed && root.shotCount < root.filteredItems.length
     onTriggered: root.shotCount++
@@ -484,8 +493,8 @@ Item {
     id: panel
     shown: root.opened
     WlrLayershell.namespace: "omarchy-alttab"
-    onWidthChanged: pointerGate.reset()
-    onHeightChanged: pointerGate.reset()
+    onWidthChanged: { if (width > 1) root.areaWidth = width; pointerGate.reset() }
+    onHeightChanged: { if (height > 1) root.areaHeight = height; pointerGate.reset() }
 
     Rectangle {
       anchors.fill: parent
@@ -705,14 +714,15 @@ Item {
             id: list
             anchors.fill: parent
             visible: !root.thumbnails
-            model: root.thumbnails ? [] : root.filteredItems
+            // A count, not the array: a new array would rebuild every row on open.
+            model: root.thumbnails ? 0 : root.filteredItems.length
             clip: true
             boundsBehavior: Flickable.StopAtBounds
 
             delegate: Rectangle {
               id: row
               required property int index
-              required property var modelData
+              readonly property var modelData: root.filteredItems[index] || root.blankItem
               readonly property bool selected: index === root.selectedIndex
 
               width: list.width
@@ -727,8 +737,8 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 width: root.iconSize
                 height: root.iconSize
-                sourceSize.width: root.iconSize * 2
-                sourceSize.height: root.iconSize * 2
+                sourceSize.width: root.iconSize
+                sourceSize.height: root.iconSize
                 source: root.iconFor(row.modelData)
                 asynchronous: true
                 fillMode: Image.PreserveAspectFit
@@ -799,7 +809,7 @@ Item {
             id: grid
             anchors.fill: parent
             visible: root.thumbnails
-            model: root.thumbnails ? root.filteredItems : []
+            model: root.thumbnails ? root.filteredItems.length : 0
             clip: true
             cellWidth: root.cellWidth
             cellHeight: root.cellHeight
@@ -808,9 +818,12 @@ Item {
             delegate: Rectangle {
               id: cell
               required property int index
-              required property var modelData
+              readonly property var modelData: root.filteredItems[index] || root.blankItem
               readonly property bool selected: index === root.selectedIndex
               readonly property var toplevel: root.toplevelFor(modelData)
+              // Loaded only where it shows, at the size it shows (Qt adds the
+              // screen's scale): uploading icons is most of the first frame.
+              readonly property string iconSource: root.iconFor(modelData)
 
               width: root.cellWidth
               height: root.cellHeight
@@ -891,9 +904,9 @@ Item {
                   visible: !thumbBox.hasShot && !thumbBox.mock
                   width: Math.round(thumbBox.height * 0.42)
                   height: width
-                  sourceSize.width: width * 2
-                  sourceSize.height: height * 2
-                  source: root.iconFor(cell.modelData)
+                  sourceSize.width: width
+                  sourceSize.height: height
+                  source: visible ? cell.iconSource : ""
                   asynchronous: true
                   fillMode: Image.PreserveAspectFit
                 }
@@ -906,9 +919,9 @@ Item {
                   visible: thumbBox.hasShot || thumbBox.mock
                   width: Math.round(Math.max(Style.space(22), thumbBox.height * 0.2))
                   height: width
-                  sourceSize.width: width * 2
-                  sourceSize.height: height * 2
-                  source: root.iconFor(cell.modelData)
+                  sourceSize.width: width
+                  sourceSize.height: height
+                  source: visible ? cell.iconSource : ""
                   asynchronous: true
                   fillMode: Image.PreserveAspectFit
                 }

@@ -48,6 +48,8 @@ bind_switcher(true)
 -- Let the focused overlay receive Escape (including Super+Escape) directly.
 -- Tie the submap to the Wayland layer, so even a shell exit restores shortcuts.
 local overlay = "omarchy-alttab"
+-- No compositor fade: it starts before the card has drawn, so it only adds delay.
+hl.layer_rule({ match = { namespace = overlay }, no_anim = true, animation = "none" })
 hl.define_submap(overlay, function() bind_switcher(false) end)
 local function enter_switcher()
   if hl.get_current_submap() == "" then hl.dispatch(hl.dsp.submap(overlay)) end
