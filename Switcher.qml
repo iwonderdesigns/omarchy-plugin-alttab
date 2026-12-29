@@ -36,6 +36,8 @@ Item {
   property string filterText: ""
   property int selectedIndex: 0
   property var items: []
+  readonly property bool empty: !editing && items.length === 0
+  readonly property int llamaScale: Math.max(1, Math.round(Style.space(4)))
   property var filteredItems: []
   property var config: Model.parseConfig("")
   readonly property string shortcut: config.shortcut
@@ -83,10 +85,12 @@ Item {
   property int gridRows: Math.max(1, Math.ceil(filteredItems.length / columns))
   property int maxGridRows: Math.max(1, Math.floor((panel.height - Style.gapsOut * 2 - cardInsetsY) / cellHeight))
 
-  property int cardWidth: root.editing ? Math.min(Style.space(560), panel.width - Style.gapsOut * 2) : root.thumbnails
+  property int cardWidth: root.empty ? cardInsetsX + 34 * llamaScale
+    : root.editing ? Math.min(Style.space(560), panel.width - Style.gapsOut * 2) : root.thumbnails
     ? Math.min(panel.width - Style.gapsOut * 2, cardInsetsX + columns * cellWidth)
     : Math.min(Style.space(680), panel.width - Style.gapsOut * 2)
-  property int cardHeight: root.editing ? settings.implicitHeight + card.contentTopInset + card.contentBottomInset : Math.min(panel.height - Style.gapsOut * 2, cardInsetsY
+  property int cardHeight: root.empty ? card.contentTopInset + card.contentBottomInset + 34 * llamaScale
+    : root.editing ? settings.implicitHeight + card.contentTopInset + card.contentBottomInset : Math.min(panel.height - Style.gapsOut * 2, cardInsetsY
     + (root.thumbnails ? Math.min(gridRows, maxGridRows) * cellHeight : visibleRows * rowHeight))
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
@@ -114,7 +118,7 @@ Item {
       if ((root.opened || root.loading) && current) {
         if (root.sticky) return
         if (root.loading) root.pendingCommit = true
-        else root.commit()
+        else root.releaseModifier()
       } else if (!root.opened && !root.loading) {
         root.orphanCommit = session
         root.hideFromShell()
@@ -123,6 +127,7 @@ Item {
     }
 
     var step = payload.step === -1 ? -1 : 1
+    if (root.opened && root.empty && emptyDismiss.running) root.close()
     if (root.opened) { root.step(step); return }
     if (root.loading) { root.pendingStep += step; return }
 
@@ -145,7 +150,7 @@ Item {
     root.loading = false
     root.pendingCommit = false
     root.backdrop = typeof payload.backdrop === "string" && /^#[0-9a-f]{6}$/i.test(payload.backdrop) ? payload.backdrop : ""
-    root.items = Model.applyConfig(Model.demoItems(), Object.assign({}, root.config, { scope: "all" }), -1, -1)
+    root.items = payload.empty === true ? [] : Model.applyConfig(Model.demoItems(), Object.assign({}, root.config, { scope: "all" }), -1, -1)
     root.filterText = typeof payload.filter === "string" ? payload.filter.slice(0, 64) : ""
     root.sticky = root.filterText !== ""
     root.selectedIndex = 0
@@ -158,6 +163,7 @@ Item {
   }
 
   function close() {
+    emptyDismiss.stop()
     root.editing = false
     root.demo = false
     root.layoutOverride = ""
@@ -237,9 +243,16 @@ Item {
     root.items = Model.applyConfig(Model.buildItems(raw), root.config,
       monitor ? monitor.id : -1, monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1)
     root.loading = false
-    if (root.items.length === 0) { root.dismiss(); return }
     root.rebuild()
     var n = root.filteredItems.length
+    if (!n) {
+      root.pendingStep = 0
+      root.openedAt = Date.now()
+      root.opened = true
+      Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+      if (root.pendingCommit) root.releaseModifier()
+      return
+    }
     // The focused window comes first, so one step forward is the previous window.
     var focusedFirst = root.filteredItems[0].history === 0
     var start = root.pendingStep > 0 ? Math.min(focusedFirst ? 1 : 0, n - 1) : n - 1
@@ -302,6 +315,20 @@ Item {
 
   // --- Switching ----------------------------------------------------------
 
+  // Keep the llama visible even if release arrived before hyprctl finished.
+  Timer {
+    id: emptyDismiss
+    onTriggered: root.dismiss()
+  }
+
+  function releaseModifier() {
+    var remaining = 650 - (Date.now() - root.openedAt)
+    if (root.empty && remaining > 0) {
+      emptyDismiss.interval = remaining
+      emptyDismiss.restart()
+    } else root.commit()
+  }
+
   function commit() {
     var item = root.filteredItems[root.selectedIndex]
     var demo = root.demo
@@ -357,6 +384,7 @@ Item {
   }
 
   function editSettings() {
+    emptyDismiss.stop()
     root.draftLayout = root.config.layout
     root.draftModifier = root.modifier
     root.draftKey = root.trigger
@@ -478,7 +506,7 @@ Item {
         Keys.priority: Keys.BeforeItem
         Keys.onReleased: function(event) {
           if (root.modifierReleased(event.key) && !event.isAutoRepeat && !root.sticky) {
-            root.commit()
+            root.releaseModifier()
             event.accepted = true
           }
         }
@@ -500,6 +528,8 @@ Item {
           } else if (event.key === Qt.Key_Escape) {
             if (root.filterText && !(event.modifiers & root.modifierMask)) root.setFilter("")
             else root.dismiss()
+          } else if (root.empty) {
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.dismiss()
           } else if (event.key === Qt.Key_Backtab || (event.key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier))) {
             root.step(-1)
           } else if (event.key === Qt.Key_Tab) {
@@ -596,8 +626,18 @@ Item {
         }
       }
 
+      Image {
+        anchors.centerIn: parent
+        visible: root.empty
+        source: "sad-llama.png"
+        width: sourceSize.width * root.llamaScale
+        height: sourceSize.height * root.llamaScale
+        smooth: false
+        Accessible.name: strings.t("noWindows")
+      }
+
       Column {
-        visible: !root.editing
+        visible: !root.editing && !root.empty
         anchors.fill: parent
         anchors.topMargin: card.contentTopInset
         anchors.rightMargin: card.contentRightInset
