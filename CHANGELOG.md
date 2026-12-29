@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.4.1 — 2026-12-29
+
+- Cut the remaining delay before the switcher appears
+
 ## v1.4.0 — 2026-12-29
 
 - Open the switcher faster by loading thumbnails after it appears
